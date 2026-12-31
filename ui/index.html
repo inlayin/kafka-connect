@@ -25,6 +25,7 @@
       <symbol id="i-alert" viewBox="0 0 24 24"><path d="M12 9v4M12 17h.01"/><path d="M10.3 3.6 2.4 17a2 2 0 0 0 1.7 3h15.8a2 2 0 0 0 1.7-3L13.7 3.6a2 2 0 0 0-3.4 0Z"/></symbol>
       <symbol id="i-chevron" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
       <symbol id="i-file" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"/><path d="M14 2v6h6M8 13h8M8 17h5"/></symbol>
+      <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z"/></symbol>
       <symbol id="i-sparkles" viewBox="0 0 24 24"><path d="m12 3 1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3Z"/><path d="m19 15 .9 2.1L22 18l-2.1.9L19 21l-.9-2.1L16 18l2.1-.9L19 15Z"/></symbol>
       <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
       <symbol id="i-layers" viewBox="0 0 24 24"><path d="m12 2 9 5-9 5-9-5 9-5Z"/><path d="m3 12 9 5 9-5"/><path d="m3 17 9 5 9-5"/></symbol>
@@ -123,6 +124,21 @@
               </div>
             </div>
 
+            <div class="dir-bar" id="message-dir-bar">
+              <div class="dir-main">
+                <span class="dir-icon"><svg class="icon"><use href="#i-folder"></use></svg></span>
+                <div class="dir-copy">
+                  <span class="dir-title">报文目录 <span class="dir-badge hidden" id="message-dir-badge">目录循环</span></span>
+                  <span class="dir-path" id="message-dir-path">未选择目录 · 使用本机模板</span>
+                </div>
+              </div>
+              <div class="dir-actions">
+                <button class="btn btn-soft btn-sm" id="btn-dir-choose" type="button" title="选择存放 .json 报文的目录">选择目录</button>
+                <button class="btn btn-soft btn-sm hidden" id="btn-dir-refresh" type="button" title="重新扫描目录（缓存读取，只重新读取有变动的文件）"><svg class="icon"><use href="#i-refresh"></use></svg><span>刷新</span></button>
+                <button class="btn btn-soft btn-sm hidden" id="btn-dir-exit" type="button" title="退出目录模式并恢复本机模板">退出目录</button>
+              </div>
+            </div>
+
             <div class="template-bar">
               <div class="template-tabs" id="template-tabs" role="tablist" aria-label="报文模板"></div>
               <button class="tab-add" id="btn-add-template" type="button" title="新增报文模板">
@@ -131,7 +147,7 @@
             </div>
 
             <div class="template-name-row">
-              <label for="template-name">模板名称</label>
+              <label for="template-name" id="template-name-label">模板名称</label>
               <input id="template-name" class="template-name-input" type="text" maxlength="40" spellcheck="false" autocomplete="off" placeholder="例如：正常工况报文">
               <span class="hint-chip" id="template-size-chip">0 B</span>
             </div>
@@ -141,7 +157,16 @@
                 <span class="lang-tag">JSON</span>
                 <span class="editor-tip">占位符：<code>{{vehicle}}</code> <code>{{vehicle5}}</code> <code>{{partition}}</code> <code>{{now_ms}}</code></span>
               </div>
+              <div class="editor-find-bar hidden" id="editor-find-bar" role="search" aria-label="在当前报文中查找">
+                <span class="find-icon"><svg class="icon"><use href="#i-search"></use></svg></span>
+                <input id="editor-find-input" class="find-input" type="text" placeholder="查找当前报文内容…  Ctrl+F" spellcheck="false" autocomplete="off" aria-label="查找内容">
+                <span class="find-count" id="editor-find-count" aria-live="polite">0 / 0</span>
+                <button class="find-btn" id="editor-find-prev" type="button" title="上一个匹配（Shift+Enter）" aria-label="上一个匹配"><svg class="icon"><use href="#i-chevron"></use></svg></button>
+                <button class="find-btn find-btn-next" id="editor-find-next" type="button" title="下一个匹配（Enter）" aria-label="下一个匹配"><svg class="icon"><use href="#i-chevron"></use></svg></button>
+                <button class="find-btn" id="editor-find-close" type="button" title="关闭（Esc）" aria-label="关闭查找"><svg class="icon"><use href="#i-x"></use></svg></button>
+              </div>
               <textarea id="template-editor" class="code-editor" spellcheck="false" autocomplete="off" autocapitalize="off" wrap="off" placeholder="在这里编辑完整的 JSON 报文…"></textarea>
+              <div class="editor-find-highlights hidden" id="editor-find-highlights" aria-hidden="true"></div>
               <div class="editor-statusbar">
                 <span class="json-state" id="json-state"><span class="mini-dot"></span><span id="json-state-text">等待加载</span></span>
                 <span class="status-spacer"></span>
@@ -168,7 +193,7 @@
                   <span class="title-icon"><svg class="icon"><use href="#i-layers"></use></svg></span>
                   <h2>发送计划</h2>
                 </div>
-                <span class="pill pill-accent" id="plan-summary-pill">42 辆 · 1 条</span>
+                <span class="pill pill-accent" id="plan-summary-pill">0 辆 · 1 条</span>
               </div>
 
               <div class="plan-section">
@@ -177,7 +202,7 @@
                     <div class="section-title">车辆与分区</div>
                     <div class="section-hint">车辆号 n 发送到分区 n − 1，一车一分区独立并发</div>
                   </div>
-                  <div class="vehicle-selected" id="vehicle-selected-count">已选 42 辆</div>
+                  <div class="vehicle-selected" id="vehicle-selected-count">已选 0 辆</div>
                 </div>
                 <div class="range-row">
                   <label class="range-field"><span>起始车号</span><input type="number" id="range-start" min="1" max="512" value="1"></label>
@@ -205,7 +230,7 @@
                   </label>
                   <label class="field">
                     <span class="field-label">报文间隔</span>
-                    <div class="input-wrap"><input type="number" id="interval-ms" min="0" max="3600000" value="1000" step="100"><span class="input-suffix">ms</span></div>
+                    <div class="input-wrap"><input type="number" id="interval-ms" min="0" max="3600000" value="500" step="100"><span class="input-suffix">ms</span></div>
                   </label>
                 </div>
                 <div class="infinite-row">
@@ -237,7 +262,7 @@
                   <svg class="icon"><use href="#i-stop"></use></svg><span id="stop-btn-text">停止</span>
                 </button>
               </div>
-              <div class="send-note" id="send-note">每辆车独立发送 1 条，间隔 1000 ms</div>
+              <div class="send-note" id="send-note">请先选择车辆，默认发送间隔 500 ms</div>
             </section>
 
             <section class="card run-card">

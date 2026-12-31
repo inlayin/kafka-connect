@@ -13,6 +13,10 @@ const MAX_INTERVAL_MS = 3600000;
 const MAX_BROWSE_LIMIT = 500;
 const LIMIT_OPTIONS = [20, 50, 100, 200];
 const TIMEOUT_OPTIONS = [3000, 5000, 10000];
+const STATE_VERSION = 2;
+const DIR_WRITE_DEBOUNCE_MS = 650;
+const DIR_POLL_INTERVAL_MS = 1500;
+const MAX_FIND_MATCHES = 20000;
 
 const DEFAULT_CONNECTION = Object.freeze({
   bootstrapServers: "localhost:9092",
@@ -68,6 +72,14 @@ const btnAddTemplate = $("btn-add-template");
 const templateName = $("template-name");
 const templateSizeChip = $("template-size-chip");
 const templateEditor = $("template-editor");
+const editorFrame = templateEditor.closest(".editor-frame");
+const editorFindBar = $("editor-find-bar");
+const editorFindInput = $("editor-find-input");
+const editorFindCount = $("editor-find-count");
+const editorFindPrev = $("editor-find-prev");
+const editorFindNext = $("editor-find-next");
+const editorFindClose = $("editor-find-close");
+const editorFindHighlights = $("editor-find-highlights");
 const jsonState = $("json-state");
 const jsonStateText = $("json-state-text");
 const signalCount = $("signal-count");
@@ -78,6 +90,12 @@ const btnMinify = $("btn-minify");
 const btnFormat = $("btn-format");
 const btnValidate = $("btn-validate");
 const templateFileInput = $("template-file-input");
+const templateNameLabel = $("template-name-label");
+const messageDirPath = $("message-dir-path");
+const dirBadge = $("message-dir-badge");
+const btnDirChoose = $("btn-dir-choose");
+const btnDirRefresh = $("btn-dir-refresh");
+const btnDirExit = $("btn-dir-exit");
 
 const planSummaryPill = $("plan-summary-pill");
 const vehicleSelectedCount = $("vehicle-selected-count");
@@ -152,12 +170,19 @@ const state = {
   templates: [],
   activeTemplateId: "",
   vehicleRange: { start: 1, end: 42 },
-  selectedVehicles: rangeVehicles(1, 42),
-  intervalMs: 1000,
+  selectedVehicles: [],
+  intervalMs: 500,
   maxRounds: 1,
   infiniteLoop: false,
   refreshTime: true,
   autoTrainId: true,
+  messageDirPath: "",
+  directory: {
+    active: false,
+    path: "",
+    revision: "",
+    scannedAtMs: 0,
+  },
   browse: {
     partitions: [],
     offset: "latest",
@@ -186,6 +211,23 @@ const runtime = {
   rate: { lastTs: 0, lastDelivered: 0, value: 0 },
   polling: false,
   templateSeq: 0,
+  builtinTemplatesBackup: null,
+  dirLoading: false,
+  dirPolling: false,
+  dirDirty: new Set(),
+  dirWriting: new Map(),
+  dirWriteTimer: null,
+  dirErrorNotified: false,
+  editorFind: {
+    open: false,
+    query: "",
+    anchor: 0,
+    matches: [],
+    index: -1,
+    truncated: false,
+    timer: null,
+    inputTimer: null,
+  },
   browse: {
     loading: false,
     error: null,
@@ -518,11 +560,14 @@ async function testConnection({ silent = false } = {}) {
    Persistence
    ============================================================ */
 function serializeState() {
+  const backup = isDirectoryMode() ? runtime.builtinTemplatesBackup : null;
+  const templates = backup ? backup.templates : state.templates;
+  const activeTemplateId = backup ? backup.activeTemplateId : state.activeTemplateId;
   return {
-    version: 1,
+    version: STATE_VERSION,
     connection: { ...state.connection },
-    templates: state.templates.map((t) => ({ id: t.id, name: t.name, content: t.content })),
-    activeTemplateId: state.activeTemplateId,
+    templates: templates.map((t) => ({ id: t.id, name: t.name, content: t.content })),
+    activeTemplateId,
     vehicleRange: { ...state.vehicleRange },
     selectedVehicles: [...state.selectedVehicles],
     intervalMs: state.intervalMs,
@@ -536,11 +581,20 @@ function serializeState() {
       limit: state.browse.limit,
       timeoutMs: state.browse.timeoutMs,
     },
+    messageDirPath: state.messageDirPath || "",
   };
 }
 
 function hydrateState(saved) {
   if (!saved || typeof saved !== "object" || Array.isArray(saved)) return false;
+  const savedVersion = Number(saved.version) || 1;
+  state.directory = { active: false, path: "", revision: "", scannedAtMs: 0 };
+  runtime.builtinTemplatesBackup = null;
+  runtime.dirDirty.clear();
+  runtime.dirWriting.clear();
+  clearTimeout(runtime.dirWriteTimer);
+  runtime.dirWriteTimer = null;
+  runtime.dirErrorNotified = false;
   state.connection = normalizeConnection(saved.connection);
 
   if (Array.isArray(saved.templates)) {
@@ -574,7 +628,7 @@ function hydrateState(saved) {
     }
   }
   let selected = null;
-  if (Array.isArray(saved.selectedVehicles)) {
+  if (savedVersion >= 2 && Array.isArray(saved.selectedVehicles)) {
     selected = dedupeInts(saved.selectedVehicles, 1, MAX_VEHICLES);
     if (selected.length) {
       range = {
@@ -584,10 +638,10 @@ function hydrateState(saved) {
     }
   }
   state.vehicleRange = range;
-  state.selectedVehicles = selected === null ? rangeVehicles(range.start, range.end) : selected;
+  state.selectedVehicles = selected === null ? [] : selected;
 
   const interval = Number(saved.intervalMs);
-  state.intervalMs = Number.isInteger(interval) && interval >= 0 && interval <= MAX_INTERVAL_MS ? interval : 1000;
+  state.intervalMs = savedVersion >= 2 && Number.isInteger(interval) && interval >= 0 && interval <= MAX_INTERVAL_MS ? interval : 500;
   const rounds = Number(saved.maxRounds);
   state.maxRounds = Number.isInteger(rounds) && rounds >= 1 && rounds <= MAX_ROUNDS ? rounds : 1;
   state.infiniteLoop = Boolean(saved.infiniteLoop);
@@ -603,6 +657,7 @@ function hydrateState(saved) {
     const timeout = Number(b.timeoutMs);
     state.browse.timeoutMs = TIMEOUT_OPTIONS.includes(timeout) ? timeout : 3000;
   }
+  state.messageDirPath = typeof saved.messageDirPath === "string" ? saved.messageDirPath.trim() : "";
   return true;
 }
 
@@ -734,6 +789,27 @@ function activeTemplate() {
   return state.templates.find((t) => t.id === state.activeTemplateId) || state.templates[0] || null;
 }
 
+function isDirectoryMode() {
+  return Boolean(state.directory.active);
+}
+
+function directoryFileLabel(fileName) {
+  const raw = String(fileName || "");
+  return raw.replace(/\.json$/i, "") || raw;
+}
+
+function snapshotToDirectoryTemplates(snapshot) {
+  const files = Array.isArray(snapshot && snapshot.files) ? snapshot.files : [];
+  return files.map((file) => ({
+    id: `file:${file.fileName}`,
+    name: directoryFileLabel(file.fileName),
+    content: typeof file.content === "string" ? file.content : "",
+    fileName: file.fileName,
+    filePath: file.path,
+    modifiedMs: file.modifiedMs || 0,
+  }));
+}
+
 function analyzeActiveTemplate() {
   clearTimeout(runtime.metaTimer);
   runtime.metaTimer = null;
@@ -756,7 +832,9 @@ function analyzeActiveTemplate() {
 function validateAllTemplates() {
   for (let i = 0; i < state.templates.length; i += 1) {
     const tpl = state.templates[i];
-    const name = tpl.name.trim() || `报文 ${i + 1}`;
+    const name = isDirectoryMode()
+      ? tpl.fileName || `文件 ${i + 1}`
+      : tpl.name.trim() || `报文 ${i + 1}`;
     if (!tpl.content.trim()) return `模板「${name}」的内容为空`;
     const { probe } = buildTemplateProbe(tpl.content);
     try {
@@ -770,21 +848,332 @@ function validateAllTemplates() {
 
 function renderTemplateTabs() {
   const scroll = templateTabs.scrollLeft;
-  templateCountLabel.textContent = `${state.templates.length} 条模板`;
+  const dir = isDirectoryMode();
+  templateCountLabel.textContent = dir
+    ? `${state.templates.length} 个文件 · 目录循环`
+    : `${state.templates.length} 条模板`;
   templateTabs.innerHTML = state.templates
     .map((tpl, index) => {
       const active = tpl.id === state.activeTemplateId;
-      const label = tpl.name.trim() || `报文 ${index + 1}`;
+      const label = dir
+        ? tpl.fileName || `文件 ${index + 1}`
+        : tpl.name.trim() || `报文 ${index + 1}`;
       const close =
-        state.templates.length > 1
+        !dir && state.templates.length > 1
           ? `<button class="tab-close" type="button" data-close-template="${escapeHtml(tpl.id)}" title="删除模板" aria-label="删除模板 ${escapeHtml(label)}"><svg class="icon"><use href="#i-x"></use></svg></button>`
           : "";
-      return `<div class="template-tab ${active ? "active" : ""}" role="tab" tabindex="0" aria-selected="${active}" data-template-id="${escapeHtml(tpl.id)}">
-        <span class="tab-idx">${pad2(index + 1)}</span><span class="tab-name">${escapeHtml(label)}</span>${close}
+      const dirty = dir && tpl.fileName && runtime.dirDirty.has(tpl.fileName);
+      const dirtyDot = dirty ? '<span class="tab-dirty" title="修改待保存"></span>' : "";
+      return `<div class="template-tab ${active ? "active" : ""}" role="tab" tabindex="0" aria-selected="${active}" data-template-id="${escapeHtml(tpl.id)}" title="${escapeHtml(label)}">
+        <span class="tab-idx">${pad2(index + 1)}</span><span class="tab-name">${escapeHtml(label)}</span>${dirtyDot}${close}
       </div>`;
     })
     .join("");
   templateTabs.scrollLeft = scroll;
+}
+
+/* ============================================================
+   Editor find (Ctrl+F)
+   ============================================================ */
+function isEditorFindOpen() {
+  return runtime.editorFind.open && !editorFindBar.classList.contains("hidden");
+}
+
+function collectEditorFindMatches(query) {
+  const value = templateEditor.value;
+  if (!query) return { matches: [], truncated: false };
+  const needle = query.toLowerCase();
+  const haystack = value.toLowerCase();
+  const matches = [];
+  let index = 0;
+  while ((index = haystack.indexOf(needle, index)) !== -1) {
+    matches.push({ start: index, end: index + needle.length });
+    if (matches.length >= MAX_FIND_MATCHES) return { matches, truncated: true };
+    index += needle.length;
+  }
+  return { matches, truncated: false };
+}
+
+function pickEditorFindIndex(matches, anchor) {
+  if (!matches.length) return -1;
+  const index = matches.findIndex((match) => match.end > anchor);
+  return index === -1 ? 0 : index;
+}
+
+function renderEditorFindState() {
+  const ef = runtime.editorFind;
+  const total = ef.matches.length;
+  const empty = ef.query.length > 0 && total === 0;
+  editorFindCount.classList.toggle("no-match", empty);
+  if (!ef.query) editorFindCount.textContent = "0 / 0";
+  else if (!total) editorFindCount.textContent = "无匹配";
+  else editorFindCount.textContent = `${ef.index + 1} / ${total}${ef.truncated ? "+" : ""}`;
+  editorFindPrev.disabled = total === 0;
+  editorFindNext.disabled = total === 0;
+}
+
+function measureEditorTextWidth(text) {
+  if (!text) return 0;
+  const style = window.getComputedStyle(templateEditor);
+  const span = document.createElement("span");
+  span.style.position = "absolute";
+  span.style.left = "-9999px";
+  span.style.top = "-9999px";
+  span.style.visibility = "hidden";
+  span.style.whiteSpace = "pre";
+  span.style.fontStyle = style.fontStyle;
+  span.style.fontWeight = style.fontWeight;
+  span.style.fontSize = style.fontSize;
+  span.style.fontFamily = style.fontFamily;
+  span.style.tabSize = style.tabSize || "2";
+  span.textContent = text;
+  document.body.appendChild(span);
+  const width = span.getBoundingClientRect().width;
+  span.remove();
+  return width;
+}
+
+function getEditorFindLineHeight(value) {
+  const style = window.getComputedStyle(templateEditor);
+  const fallback = Number.parseFloat(style.lineHeight) || 20;
+  const scrollHeight = templateEditor.scrollHeight;
+  const clientHeight = templateEditor.clientHeight;
+  if (scrollHeight <= clientHeight + 1) return fallback;
+  const padTop = Number.parseFloat(style.paddingTop) || 13;
+  const padBottom = Number.parseFloat(style.paddingBottom) || 13;
+  const lineCount = value.split("\n").length;
+  const measured = (scrollHeight - padTop - padBottom) / Math.max(1, lineCount);
+  return Number.isFinite(measured) && measured > 4 ? measured : fallback;
+}
+
+function editorFindLineIndex(lineStarts, offset) {
+  let low = 0;
+  let high = lineStarts.length - 1;
+  while (low <= high) {
+    const mid = (low + high) >> 1;
+    if (lineStarts[mid] <= offset) low = mid + 1;
+    else high = mid - 1;
+  }
+  return Math.max(0, high);
+}
+
+function clearEditorFindHighlights() {
+  editorFindHighlights.replaceChildren();
+  editorFindHighlights.classList.add("hidden");
+}
+
+function renderEditorFindHighlights() {
+  const ef = runtime.editorFind;
+  if (!isEditorFindOpen() || !ef.matches.length) {
+    clearEditorFindHighlights();
+    return;
+  }
+  const value = templateEditor.value;
+  const viewWidth = templateEditor.clientWidth;
+  const viewHeight = templateEditor.clientHeight;
+  if (!viewWidth || !viewHeight) {
+    clearEditorFindHighlights();
+    return;
+  }
+  const style = window.getComputedStyle(templateEditor);
+  const lineHeight = getEditorFindLineHeight(value);
+  const padTop = Number.parseFloat(style.paddingTop) || 13;
+  const padLeft = Number.parseFloat(style.paddingLeft) || 15;
+  const scrollTop = templateEditor.scrollTop;
+  const scrollLeft = templateEditor.scrollLeft;
+  const lineStarts = [0];
+  let newline = value.indexOf("\n");
+  while (newline !== -1) {
+    lineStarts.push(newline + 1);
+    newline = value.indexOf("\n", newline + 1);
+  }
+  const firstLine = Math.max(0, Math.floor((scrollTop - padTop) / lineHeight));
+  const lastLine = Math.min(
+    lineStarts.length - 1,
+    Math.ceil((scrollTop + viewHeight - padTop) / lineHeight),
+  );
+  const rangeStart = lineStarts[firstLine];
+  const rangeEnd = lastLine + 1 < lineStarts.length ? lineStarts[lastLine + 1] : value.length;
+  let low = 0;
+  let high = ef.matches.length;
+  while (low < high) {
+    const mid = (low + high) >> 1;
+    if (ef.matches[mid].end <= rangeStart) low = mid + 1;
+    else high = mid;
+  }
+  const fragment = document.createDocumentFragment();
+  let boxCount = 0;
+  for (let i = low; i < ef.matches.length && boxCount < 400; i += 1) {
+    const match = ef.matches[i];
+    if (match.start >= rangeEnd) break;
+    const lineIndex = editorFindLineIndex(lineStarts, match.start);
+    const lineStart = lineStarts[lineIndex];
+    const left = padLeft + measureEditorTextWidth(value.slice(lineStart, match.start)) - scrollLeft;
+    const top = padTop + lineIndex * lineHeight - scrollTop;
+    const width = Math.max(1, measureEditorTextWidth(value.slice(match.start, match.end)));
+    if (left > viewWidth || left + width < 0 || top > viewHeight || top + lineHeight < 0) continue;
+    const box = document.createElement("div");
+    box.className = "find-highlight" + (i === ef.index ? " is-current" : "");
+    box.style.left = `${left}px`;
+    box.style.top = `${top}px`;
+    box.style.width = `${width}px`;
+    box.style.height = `${lineHeight}px`;
+    fragment.appendChild(box);
+    boxCount += 1;
+  }
+  editorFindHighlights.style.left = `${templateEditor.offsetLeft + templateEditor.clientLeft}px`;
+  editorFindHighlights.style.top = `${templateEditor.offsetTop + templateEditor.clientTop}px`;
+  editorFindHighlights.style.width = `${viewWidth}px`;
+  editorFindHighlights.style.height = `${viewHeight}px`;
+  editorFindHighlights.replaceChildren(fragment);
+  editorFindHighlights.classList.toggle("hidden", boxCount === 0);
+}
+
+function scrollEditorFindRangeIntoView(start, end) {
+  const value = templateEditor.value;
+  let lineStart = start;
+  while (lineStart > 0 && value.charCodeAt(lineStart - 1) !== 10) lineStart -= 1;
+  let lineEnd = value.indexOf("\n", start);
+  if (lineEnd === -1) lineEnd = value.length;
+  let lineIndex = 0;
+  for (let i = 0; i < lineStart; i += 1) {
+    if (value.charCodeAt(i) === 10) lineIndex += 1;
+  }
+  const style = window.getComputedStyle(templateEditor);
+  const lineHeight = getEditorFindLineHeight(value);
+  const padTop = Number.parseFloat(style.paddingTop) || 13;
+  const padLeft = Number.parseFloat(style.paddingLeft) || 15;
+  const contentTop = padTop + lineIndex * lineHeight;
+  const viewHeight = templateEditor.clientHeight;
+  const marginY = lineHeight;
+  const top = templateEditor.scrollTop;
+  const bottom = top + viewHeight;
+  if (contentTop - marginY < top) {
+    templateEditor.scrollTop = Math.max(0, contentTop - marginY);
+  } else if (contentTop + lineHeight + marginY > bottom) {
+    templateEditor.scrollTop = Math.max(0, contentTop + lineHeight * 2 - viewHeight);
+  }
+  const prefix = value.slice(lineStart, start);
+  const matchText = value.slice(start, Math.min(end, lineEnd));
+  const x1 = padLeft + measureEditorTextWidth(prefix);
+  const x2 = x1 + measureEditorTextWidth(matchText);
+  const viewWidth = templateEditor.clientWidth;
+  const marginX = 28;
+  const left = templateEditor.scrollLeft;
+  const right = left + viewWidth;
+  if (x1 - marginX < left) {
+    templateEditor.scrollLeft = Math.max(0, x1 - marginX);
+  } else if (x2 + marginX > right) {
+    templateEditor.scrollLeft = Math.max(0, x2 + marginX - viewWidth);
+  }
+}
+
+function selectEditorFindMatch(index, { scroll = true } = {}) {
+  const ef = runtime.editorFind;
+  const total = ef.matches.length;
+  if (!total) return;
+  ef.index = ((index % total) + total) % total;
+  const match = ef.matches[ef.index];
+  templateEditor.setSelectionRange(match.start, match.end);
+  if (scroll) scrollEditorFindRangeIntoView(match.start, match.end);
+  renderEditorFindState();
+  renderEditorFindHighlights();
+}
+
+function runEditorFind({ anchor = runtime.editorFind.anchor, jump = true } = {}) {
+  const ef = runtime.editorFind;
+  const query = editorFindInput.value;
+  const result = collectEditorFindMatches(query);
+  ef.query = query;
+  ef.matches = result.matches;
+  ef.truncated = result.truncated;
+  ef.index = pickEditorFindIndex(result.matches, anchor);
+  renderEditorFindState();
+  if (jump && ef.index >= 0) selectEditorFindMatch(ef.index, { scroll: true });
+  else renderEditorFindHighlights();
+}
+
+function refreshEditorFindAfterEditorChange() {
+  const ef = runtime.editorFind;
+  if (!isEditorFindOpen()) return;
+  clearTimeout(ef.timer);
+  ef.timer = null;
+  const length = templateEditor.value.length;
+  const jump = document.activeElement !== templateEditor;
+  const anchor = Math.min(jump ? ef.anchor : templateEditor.selectionStart, length);
+  runEditorFind({ anchor, jump });
+}
+
+function scheduleEditorFindRefresh() {
+  const ef = runtime.editorFind;
+  if (!isEditorFindOpen()) return;
+  clearTimeout(ef.timer);
+  ef.timer = window.setTimeout(() => {
+    ef.timer = null;
+    if (!isEditorFindOpen()) return;
+    runEditorFind({
+      anchor: Math.min(templateEditor.selectionStart, templateEditor.value.length),
+      jump: false,
+    });
+  }, 140);
+}
+
+function openEditorFind() {
+  const ef = runtime.editorFind;
+  clearTimeout(ef.inputTimer);
+  ef.inputTimer = null;
+  const start = templateEditor.selectionStart;
+  const end = templateEditor.selectionEnd;
+  const selected = end > start ? templateEditor.value.slice(start, end) : "";
+  if (selected && selected.length <= 200 && !/[\r\n]/.test(selected)) {
+    editorFindInput.value = selected;
+  }
+  ef.anchor = start;
+  ef.open = true;
+  editorFindBar.classList.remove("hidden");
+  editorFindInput.focus({ preventScroll: true });
+  editorFindInput.select();
+  runEditorFind({ anchor: ef.anchor, jump: true });
+}
+
+function closeEditorFind({ focusEditor = false } = {}) {
+  const ef = runtime.editorFind;
+  clearTimeout(ef.timer);
+  ef.timer = null;
+  clearTimeout(ef.inputTimer);
+  ef.inputTimer = null;
+  ef.open = false;
+  ef.query = "";
+  ef.matches = [];
+  ef.index = -1;
+  ef.truncated = false;
+  editorFindBar.classList.add("hidden");
+  clearEditorFindHighlights();
+  renderEditorFindState();
+  if (focusEditor) templateEditor.focus({ preventScroll: true });
+}
+
+function moveEditorFind(delta) {
+  const ef = runtime.editorFind;
+  if (ef.query !== editorFindInput.value) {
+    runEditorFind({ anchor: ef.anchor, jump: true });
+    return;
+  }
+  if (!ef.matches.length) return;
+  const total = ef.matches.length;
+  const next = ef.index < 0 ? 0 : (ef.index + delta + total) % total;
+  selectEditorFindMatch(next, { scroll: true });
+}
+
+function canOpenEditorFindFromFocus() {
+  if (runtime.view !== "send") return false;
+  const active = document.activeElement;
+  if (!active || active === document.body) return true;
+  if (active === templateEditor || editorFindBar.contains(active)) return true;
+  if (active instanceof HTMLInputElement || active instanceof HTMLTextAreaElement || active instanceof HTMLSelectElement) {
+    return false;
+  }
+  return viewSend.contains(active);
 }
 
 function renderEditor() {
@@ -792,24 +1181,32 @@ function renderEditor() {
   runtime.metaTimer = null;
   const tpl = activeTemplate();
   if (!tpl) return;
-  templateName.value = tpl.name;
+  const dir = isDirectoryMode();
+  templateNameLabel.textContent = dir ? "报文文件" : "模板名称";
+  templateName.value = dir ? tpl.fileName || "" : tpl.name;
+  templateName.disabled = isLocked() || dir;
   templateEditor.value = tpl.content;
   templateEditor.scrollTop = 0;
   templateEditor.scrollLeft = 0;
   renderTemplateTabs();
   analyzeActiveTemplate();
+  refreshEditorFindAfterEditorChange();
 }
 
 function switchTemplate(id) {
   if (isLocked() || id === state.activeTemplateId) return;
   if (!state.templates.some((t) => t.id === id)) return;
+  if (isDirectoryMode()) {
+    flushDirectoryEdits().catch((error) => console.error("flush directory", error));
+  }
   state.activeTemplateId = id;
   renderEditor();
-  scheduleSave();
+  if (!isDirectoryMode()) scheduleSave();
+  else renderDirectoryBar();
 }
 
 function addTemplate() {
-  if (isLocked()) return;
+  if (isLocked() || isDirectoryMode()) return;
   if (state.templates.length >= MAX_TEMPLATES) {
     toast(`最多支持 ${MAX_TEMPLATES} 条报文模板`, "warning", "模板数量已达上限");
     return;
@@ -827,7 +1224,7 @@ function addTemplate() {
 }
 
 function duplicateTemplate() {
-  if (isLocked()) return;
+  if (isLocked() || isDirectoryMode()) return;
   const current = activeTemplate();
   if (!current) return;
   if (state.templates.length >= MAX_TEMPLATES) {
@@ -849,7 +1246,7 @@ function duplicateTemplate() {
 }
 
 function deleteTemplate(id) {
-  if (isLocked()) return;
+  if (isLocked() || isDirectoryMode()) return;
   if (state.templates.length <= 1) {
     toast("至少需要保留一条报文模板", "warning", "无法删除");
     return;
@@ -890,8 +1287,17 @@ function transformActiveTemplate(kind) {
   templateEditor.scrollTop = 0;
   templateEditor.scrollLeft = 0;
   analyzeActiveTemplate();
-  scheduleSave();
-  toast(kind === "format" ? "已格式化为易读的 JSON" : "已压缩为单行 JSON", "success");
+  refreshEditorFindAfterEditorChange();
+  if (isDirectoryMode()) {
+    runtime.dirDirty.add(tpl.fileName);
+    renderTemplateTabs();
+    renderDirectoryBar();
+    scheduleDirectoryWrite(0);
+    toast(kind === "format" ? "已格式化，正在保存到目录文件" : "已压缩，正在保存到目录文件", "success");
+  } else {
+    scheduleSave();
+    toast(kind === "format" ? "已格式化为易读的 JSON" : "已压缩为单行 JSON", "success");
+  }
 }
 
 async function getSampleText() {
@@ -902,7 +1308,7 @@ async function getSampleText() {
 }
 
 async function loadSampleIntoActive() {
-  if (isLocked()) return;
+  if (isLocked() || isDirectoryMode()) return;
   try {
     const sample = await getSampleText();
     const tpl = activeTemplate();
@@ -915,6 +1321,7 @@ async function loadSampleIntoActive() {
     templateEditor.scrollLeft = 0;
     renderTemplateTabs();
     const meta = analyzeActiveTemplate();
+    refreshEditorFindAfterEditorChange();
     scheduleSave();
     if (meta.valid) {
       toast(`已载入示例报文（${fmtNum(meta.signals)} 个信号）`, "success");
@@ -928,6 +1335,7 @@ async function loadSampleIntoActive() {
 
 async function importTemplateFile(file) {
   if (!file) return;
+  if (isLocked() || isDirectoryMode()) return;
   if (file.size > 20 * 1024 * 1024) {
     toast("文件超过 20 MB，暂不支持导入", "warning", "文件过大");
     return;
@@ -949,6 +1357,7 @@ async function importTemplateFile(file) {
     templateEditor.scrollLeft = 0;
     renderTemplateTabs();
     const meta = analyzeActiveTemplate();
+    refreshEditorFindAfterEditorChange();
     scheduleSave();
     if (meta.valid) toast(`已导入 ${file.name}`, "success");
     else toast("文件已导入，但当前内容未通过 JSON 校验", "warning");
@@ -958,10 +1367,313 @@ async function importTemplateFile(file) {
 }
 
 /* ============================================================
+   Message directory mode (.json files, cached scan, auto-save)
+   ============================================================ */
+function directoryBusyWithEdits() {
+  return runtime.dirDirty.size > 0 || runtime.dirWriting.size > 0;
+}
+
+function scheduleDirectoryWrite(delay = DIR_WRITE_DEBOUNCE_MS) {
+  if (!isDirectoryMode()) return;
+  clearTimeout(runtime.dirWriteTimer);
+  runtime.dirWriteTimer = window.setTimeout(() => {
+    runtime.dirWriteTimer = null;
+    const tpl = activeTemplate();
+    if (!isDirectoryMode() || !tpl || !tpl.fileName || !runtime.dirDirty.has(tpl.fileName)) return;
+    writeDirectoryFile(tpl);
+  }, delay);
+}
+
+async function writeDirectoryFile(tpl) {
+  if (!isDirectoryMode() || !tpl || !tpl.fileName) return true;
+  const file = tpl.fileName;
+  if (runtime.dirWriting.has(file)) return runtime.dirWriting.get(file);
+  const content = tpl.content;
+  if (!analyzeTemplate(content).valid) return false;
+  const dirPath = state.directory.path;
+  const run = (async () => {
+    try {
+      const ack = await invoke("write_message_file", { dirPath, fileName: file, content });
+      const current = state.templates.find((t) => t.fileName === file);
+      if (current) current.modifiedMs = ack.modifiedMs ?? current.modifiedMs;
+      if (current && current.content === content) runtime.dirDirty.delete(file);
+      return true;
+    } catch (error) {
+      toast(errorText(error), "error", `保存 ${file} 失败`);
+      return false;
+    } finally {
+      runtime.dirWriting.delete(file);
+      const current = state.templates.find((t) => t.fileName === file);
+      if (isDirectoryMode() && current && runtime.dirDirty.has(file) && state.activeTemplateId === current.id) {
+        scheduleDirectoryWrite(250);
+      }
+      renderTemplateTabs();
+      renderDirectoryBar();
+    }
+  })();
+  runtime.dirWriting.set(file, run);
+  return run;
+}
+
+async function flushDirectoryEdits() {
+  if (!isDirectoryMode()) return true;
+  clearTimeout(runtime.dirWriteTimer);
+  runtime.dirWriteTimer = null;
+  for (let guard = 0; guard < 20 && runtime.dirWriting.size > 0; guard += 1) {
+    await Promise.allSettled(Array.from(runtime.dirWriting.values()));
+  }
+  for (const file of Array.from(runtime.dirDirty)) {
+    const tpl = state.templates.find((t) => t.fileName === file);
+    if (!tpl) {
+      runtime.dirDirty.delete(file);
+      continue;
+    }
+    if (!analyzeTemplate(tpl.content).valid) continue;
+    const inflight = runtime.dirWriting.get(file);
+    if (inflight) await inflight;
+    const latest = state.templates.find((t) => t.fileName === file);
+    if (latest && runtime.dirDirty.has(file) && analyzeTemplate(latest.content).valid) {
+      await writeDirectoryFile(latest);
+    }
+  }
+  return runtime.dirDirty.size === 0 && runtime.dirWriting.size === 0;
+}
+
+function applyDirectorySnapshot(snapshot) {
+  const previousActiveFile = activeTemplate()?.fileName || "";
+  const nextTemplates = snapshotToDirectoryTemplates(snapshot);
+  state.templates = nextTemplates;
+  const preferred = previousActiveFile
+    ? nextTemplates.find((t) => t.fileName === previousActiveFile)
+    : null;
+  state.activeTemplateId = preferred ? preferred.id : (nextTemplates[0]?.id || "");
+  state.directory.revision = snapshot.revision;
+  state.directory.scannedAtMs = snapshot.scannedAtMs || 0;
+  runtime.dirDirty.clear();
+  renderDirectoryBar();
+  const current = activeTemplate();
+  if (!current) return;
+  const currentName = current.fileName || "";
+  const editorMatches = templateEditor.value === current.content && templateName.value === currentName;
+  if (!editorMatches) {
+    renderEditor();
+  } else {
+    renderTemplateTabs();
+    analyzeActiveTemplate();
+  }
+  updatePlanSummary();
+  renderSendControls();
+  renderDirectoryBar();
+}
+
+function renderDirectoryBar() {
+  if (!messageDirPath) return;
+  const active = isDirectoryMode();
+  const locked = isLocked() || runtime.loading;
+  if (active) {
+    messageDirPath.textContent = state.directory.path;
+    messageDirPath.title = state.directory.path;
+    messageDirPath.classList.add("active");
+    dirBadge.classList.remove("hidden");
+    dirBadge.textContent = `目录循环 · ${state.templates.length} 个文件`;
+    btnDirChoose.textContent = "更换目录";
+    btnDirChoose.title = "更换报文目录（当前目录有未保存修改时会先尝试保存）";
+    btnDirRefresh.classList.remove("hidden");
+    btnDirExit.classList.remove("hidden");
+  } else {
+    messageDirPath.textContent = "未选择目录 · 使用本机模板";
+    messageDirPath.title = "选择存放 .json 报文的目录；目录内文件按文件名顺序循环发送";
+    messageDirPath.classList.remove("active");
+    dirBadge.classList.add("hidden");
+    btnDirChoose.textContent = "选择目录";
+    btnDirChoose.title = "选择存放 .json 报文的目录";
+    btnDirRefresh.classList.add("hidden");
+    btnDirExit.classList.add("hidden");
+  }
+  btnDirChoose.disabled = locked || runtime.dirLoading;
+  btnDirRefresh.disabled = !active || locked || runtime.dirLoading || runtime.dirPolling;
+  btnDirExit.disabled = !active || locked || runtime.dirLoading;
+}
+
+async function enterMessageDirectory(path, { announce = true } = {}) {
+  if (runtime.loading || runtime.dirLoading || runtime.isSending || runtime.isStarting) return false;
+  const target = String(path || "").trim();
+  if (!target) return false;
+  if (isDirectoryMode() && directoryBusyWithEdits()) {
+    if (announce) toast("当前目录报文尚有修改未保存，请等待自动保存完成后再切换目录。", "warning", "无法切换报文目录");
+    return false;
+  }
+  runtime.dirLoading = true;
+  renderDirectoryBar();
+  try {
+    const snap = await invoke("scan_message_dir", { path: target, force: false });
+    const wasActive = isDirectoryMode();
+    const previousActiveFile = activeTemplate()?.fileName || "";
+    const nextTemplates = snapshotToDirectoryTemplates(snap);
+    if (!wasActive) {
+      runtime.builtinTemplatesBackup = {
+        templates: state.templates.map((t) => ({ ...t })),
+        activeTemplateId: state.activeTemplateId,
+      };
+    }
+    state.directory.active = true;
+    state.directory.path = snap.path;
+    state.directory.revision = snap.revision;
+    state.directory.scannedAtMs = snap.scannedAtMs || 0;
+    state.messageDirPath = snap.path;
+    runtime.dirErrorNotified = false;
+    runtime.dirDirty.clear();
+    state.templates = nextTemplates;
+    const preferred = previousActiveFile
+      ? nextTemplates.find((t) => t.fileName === previousActiveFile)
+      : null;
+    state.activeTemplateId = preferred ? preferred.id : (nextTemplates[0]?.id || "");
+    runtime.dirLoading = false;
+    renderEditor();
+    renderDirectoryBar();
+    updatePlanSummary();
+    renderSendControls();
+    scheduleSave();
+    if (announce) {
+      toast(`已载入报文目录：${snap.files.length} 个 JSON 文件（读取 ${snap.loadedFiles}，缓存 ${snap.cachedFiles}）。将按文件名顺序循环发送。`, "success", "目录模式已启用");
+    }
+    return true;
+  } catch (error) {
+    runtime.dirLoading = false;
+    renderDirectoryBar();
+    if (announce) toast(errorText(error), "error", "无法加载报文目录");
+    return false;
+  }
+}
+
+async function restoreMessageDirectory() {
+  if (!state.messageDirPath) return;
+  const target = state.messageDirPath;
+  const ok = await enterMessageDirectory(target, { announce: false });
+  if (ok) return;
+  state.messageDirPath = "";
+  state.directory = { active: false, path: "", revision: "", scannedAtMs: 0 };
+  runtime.dirDirty.clear();
+  toast("上次使用的报文目录不可用，已恢复本机模板。请检查目录是否存在或重新选择。", "warning", "报文目录未加载");
+  renderDirectoryBar();
+  updatePlanSummary();
+  renderSendControls();
+  scheduleSave();
+}
+
+async function chooseMessageDirectory() {
+  if (runtime.loading || runtime.dirLoading || runtime.isSending || runtime.isStarting) return;
+  if (isDirectoryMode() && directoryBusyWithEdits()) {
+    const ok = await flushDirectoryEdits();
+    if (!ok) {
+      toast("当前目录报文有未保存的修改，无法更换目录。请修正无效 JSON 或检查目录写入权限。", "warning", "无法更换报文目录");
+      return;
+    }
+  }
+  let picked = "";
+  try {
+    picked = await invoke("pick_message_dir");
+  } catch (error) {
+    toast(errorText(error), "error", "选择报文目录失败");
+    return;
+  }
+  if (!picked) return;
+  await enterMessageDirectory(picked, { announce: true });
+}
+
+async function refreshMessageDirectory() {
+  if (!isDirectoryMode() || runtime.dirLoading || runtime.isSending || runtime.isStarting) return;
+  if (directoryBusyWithEdits()) {
+    toast("目录报文有未保存的修改，请稍候片刻再刷新。", "warning", "暂时无法刷新目录");
+    return;
+  }
+  const path = state.directory.path;
+  runtime.dirLoading = true;
+  renderDirectoryBar();
+  renderSendControls();
+  updatePlanSummary();
+  try {
+    const snap = await invoke("scan_message_dir", { path, force: false });
+    if (!isDirectoryMode() || state.directory.path !== path) return;
+    runtime.dirErrorNotified = false;
+    const changed = snap.revision !== state.directory.revision;
+    if (changed) applyDirectorySnapshot(snap);
+    else state.directory.scannedAtMs = snap.scannedAtMs || 0;
+    const cacheNote = `读取 ${snap.loadedFiles} 个，缓存 ${snap.cachedFiles} 个`;
+    toast(changed ? `目录已变化并重新加载（${cacheNote}）` : `目录内容没有变化（${cacheNote}）`, "success", "报文目录已刷新");
+  } catch (error) {
+    toast(errorText(error), "error", "刷新报文目录失败");
+  } finally {
+    runtime.dirLoading = false;
+    renderDirectoryBar();
+    updatePlanSummary();
+    renderSendControls();
+  }
+}
+
+async function pollMessageDirectory() {
+  if (
+    !isDirectoryMode() || runtime.loading || runtime.dirLoading ||
+    runtime.isSending || runtime.isStarting || runtime.dirPolling
+  ) return;
+  if (directoryBusyWithEdits()) return;
+  const path = state.directory.path;
+  runtime.dirPolling = true;
+  renderDirectoryBar();
+  try {
+    const snap = await invoke("scan_message_dir", { path, force: false });
+    if (!isDirectoryMode() || state.directory.path !== path) return;
+    runtime.dirErrorNotified = false;
+    if (snap.revision !== state.directory.revision) applyDirectorySnapshot(snap);
+    else state.directory.scannedAtMs = snap.scannedAtMs || 0;
+  } catch (error) {
+    if (isDirectoryMode() && state.directory.path === path && !runtime.dirErrorNotified) {
+      runtime.dirErrorNotified = true;
+      toast(`${errorText(error)}；当前仍保留已加载的报文，可点击「刷新」重试或退出目录。`, "error", "报文目录不可用");
+    }
+  } finally {
+    runtime.dirPolling = false;
+    renderDirectoryBar();
+  }
+}
+
+async function exitMessageDirectory() {
+  if (!isDirectoryMode() || runtime.loading || runtime.dirLoading || runtime.isSending || runtime.isStarting) return;
+  if (directoryBusyWithEdits()) {
+    const ok = await flushDirectoryEdits();
+    if (!ok) {
+      toast("当前目录报文有未保存的修改，无法退出目录。请修正无效 JSON 或检查目录写入权限后再试。", "warning", "无法退出目录");
+      return;
+    }
+  }
+  clearTimeout(runtime.dirWriteTimer);
+  runtime.dirWriteTimer = null;
+  runtime.dirDirty.clear();
+  runtime.dirWriting.clear();
+  const backup = runtime.builtinTemplatesBackup;
+  state.templates = backup && backup.templates.length
+    ? backup.templates.map((t) => ({ ...t }))
+    : [{ id: nextTemplateId(), name: "示例报文", content: NEW_TEMPLATE_CONTENT }];
+  state.activeTemplateId = backup && state.templates.some((t) => t.id === backup.activeTemplateId)
+    ? backup.activeTemplateId
+    : state.templates[0].id;
+  state.directory = { active: false, path: "", revision: "", scannedAtMs: 0 };
+  state.messageDirPath = "";
+  runtime.builtinTemplatesBackup = null;
+  runtime.dirErrorNotified = false;
+  renderEditor();
+  renderDirectoryBar();
+  updatePlanSummary();
+  renderSendControls();
+  scheduleSave();
+  toast("已退出报文目录模式，恢复本机模板。", "info");
+}
+
+/* ============================================================
    Send plan & vehicle selection
    ============================================================ */
 function isLocked() {
-  return runtime.isSending || runtime.isStarting;
+  return runtime.loading || runtime.isSending || runtime.isStarting || runtime.dirLoading;
 }
 
 function isVehicleAvailable(vehicle) {
@@ -982,9 +1694,13 @@ function getPlanParamError() {
 }
 
 function setEditorLocked(locked) {
-  templateName.disabled = locked;
+  const dir = isDirectoryMode();
+  templateName.disabled = locked || dir;
   templateEditor.readOnly = locked;
-  for (const el of [btnDupTemplate, btnDeleteTemplate, btnAddTemplate, btnImport, btnSample, btnMinify, btnFormat, btnValidate]) {
+  for (const el of [btnDupTemplate, btnDeleteTemplate, btnAddTemplate, btnImport, btnSample]) {
+    el.disabled = locked || dir;
+  }
+  for (const el of [btnMinify, btnFormat, btnValidate]) {
     el.disabled = locked;
   }
   editorCard.classList.toggle("locked", locked);
@@ -1106,9 +1822,12 @@ function applyStateToPlanInputs() {
 function updatePlanSummary() {
   const selectedCount = state.selectedVehicles.length;
   const templateCount = state.templates.length;
-  planSummaryPill.textContent = `${selectedCount} 辆 · ${templateCount} 条`;
+  const dir = isDirectoryMode();
+  planSummaryPill.textContent = `${selectedCount} 辆 · ${templateCount} ${dir ? "文件" : "条"}`;
   vehicleSelectedCount.textContent = `已选 ${selectedCount} 辆`;
-  templateCountLabel.textContent = `${templateCount} 条模板`;
+  templateCountLabel.textContent = dir
+    ? `${templateCount} 个文件 · 目录循环`
+    : `${templateCount} 条模板`;
 
   const paramError = getPlanParamError();
   let plannedText;
@@ -1139,9 +1858,9 @@ function updatePlanSummary() {
     note = "当前模板 JSON 无效，修正后才能发送";
     warn = true;
   } else if (state.infiniteLoop) {
-    note = `每辆车独立发送 ${templateCount} 条/轮，间隔 ${fmtNum(state.intervalMs)} ms，无限循环`;
+    note = `${dir ? "按目录文件名顺序，" : ""}每辆车独立发送 ${templateCount} 条/轮，间隔 ${fmtNum(state.intervalMs)} ms，无限循环`;
   } else {
-    note = `每辆车独立发送 ${fmtNum(templateCount * state.maxRounds)} 条，间隔 ${fmtNum(state.intervalMs)} ms`;
+    note = `${dir ? "按目录文件名顺序，" : ""}每辆车独立发送 ${fmtNum(templateCount * state.maxRounds)} 条，间隔 ${fmtNum(state.intervalMs)} ms`;
   }
   sendNote.textContent = note;
   sendNote.classList.toggle("warn", warn);
@@ -1152,11 +1871,12 @@ function renderSendControls() {
   setEditorLocked(locked);
   updatePlanDisabledState();
   updateTestConnButton();
+  renderDirectoryBar();
 
   const meta = runtime.templateMeta;
   const paramError = getPlanParamError();
   const canSend =
-    !runtime.loading && !runtime.isStarting && !runtime.isSending &&
+    !runtime.loading && !runtime.isStarting && !runtime.isSending && !runtime.dirLoading &&
     state.selectedVehicles.length > 0 && meta.valid && !paramError;
 
   btnSend.disabled = !canSend;
@@ -1180,6 +1900,7 @@ function renderSendControls() {
 
   let reason = "";
   if (runtime.loading) reason = "正在加载配置";
+  else if (runtime.dirLoading) reason = "正在加载报文目录";
   else if (runtime.isStarting || runtime.isSending) reason = "发送任务忙碌中";
   else if (!meta.valid) reason = "当前模板 JSON 无效";
   else if (state.selectedVehicles.length === 0) reason = "请至少选择一辆车";
@@ -1422,7 +2143,7 @@ async function syncActiveSend() {
 }
 
 async function startSend() {
-  if (runtime.loading || runtime.isSending || runtime.isStarting) return;
+  if (runtime.loading || runtime.isSending || runtime.isStarting || runtime.dirLoading) return;
   if (runtime.view !== "send") switchView("send");
 
   const connError = validateConnection(state.connection);
@@ -1447,6 +2168,13 @@ async function startSend() {
   if (templateError) {
     toast(templateError, "error", "报文校验失败");
     return;
+  }
+  if (isDirectoryMode()) {
+    const flushed = await flushDirectoryEdits();
+    if (!flushed) {
+      toast("报文目录中还有未保存或无效的报文，请修正并等待保存后再发送。", "warning", "目录报文未就绪");
+      return;
+    }
   }
   if (state.connectionInfo) {
     const overflow = state.selectedVehicles.find((v) => v > state.connectionInfo.partitionCount);
@@ -1877,6 +2605,7 @@ function switchView(view) {
   for (const section of [viewSend, viewBrowse, viewSettings]) {
     section.classList.toggle("hidden", section.id !== `view-${view}`);
   }
+  if (view !== "send" && isEditorFindOpen()) closeEditorFind();
   if (view === "send") {
     renderVehicleGrid();
     updatePlanSummary();
@@ -1964,6 +2693,7 @@ function bindEvents() {
     if (state.activeTemplateId) deleteTemplate(state.activeTemplateId);
   });
   templateName.addEventListener("input", () => {
+    if (isDirectoryMode()) return;
     const tpl = activeTemplate();
     if (!tpl) return;
     tpl.name = templateName.value;
@@ -1980,7 +2710,17 @@ function bindEvents() {
       runtime.metaTimer = null;
       analyzeActiveTemplate();
     }, 180);
-    scheduleSave();
+    if (isDirectoryMode()) {
+      if (tpl.fileName && !runtime.dirDirty.has(tpl.fileName)) {
+        runtime.dirDirty.add(tpl.fileName);
+        renderTemplateTabs();
+        renderDirectoryBar();
+      }
+      scheduleDirectoryWrite();
+    } else {
+      scheduleSave();
+    }
+    if (isEditorFindOpen()) scheduleEditorFindRefresh();
   });
   templateEditor.addEventListener("keydown", (event) => {
     if (event.key === "Tab" && !event.ctrlKey && !event.metaKey && !event.altKey && !templateEditor.readOnly) {
@@ -1989,6 +2729,40 @@ function bindEvents() {
       templateEditor.dispatchEvent(new Event("input", { bubbles: true }));
     }
   });
+  editorFindInput.addEventListener("input", () => {
+    if (!isEditorFindOpen()) return;
+    const ef = runtime.editorFind;
+    clearTimeout(ef.inputTimer);
+    ef.inputTimer = window.setTimeout(() => {
+      ef.inputTimer = null;
+      if (!isEditorFindOpen()) return;
+      runEditorFind({ anchor: ef.anchor, jump: true });
+    }, 220);
+  });
+  editorFindInput.addEventListener("keydown", (event) => {
+    if (event.isComposing) return;
+    if (event.key === "Enter") {
+      event.preventDefault();
+      event.stopPropagation();
+      moveEditorFind(event.shiftKey ? -1 : 1);
+      return;
+    }
+    if (event.key === "Escape") {
+      event.preventDefault();
+      event.stopPropagation();
+      closeEditorFind({ focusEditor: true });
+    }
+  });
+  editorFindPrev.addEventListener("click", () => moveEditorFind(-1));
+  editorFindNext.addEventListener("click", () => moveEditorFind(1));
+  editorFindClose.addEventListener("click", () => closeEditorFind({ focusEditor: true }));
+  templateEditor.addEventListener(
+    "scroll",
+    () => {
+      if (isEditorFindOpen()) renderEditorFindHighlights();
+    },
+    { passive: true },
+  );
 
   btnImport.addEventListener("click", () => {
     if (isLocked()) return;
@@ -2015,6 +2789,9 @@ function bindEvents() {
       toast(meta.error || "JSON 解析失败", "error", "模板校验失败");
     }
   });
+  btnDirChoose.addEventListener("click", chooseMessageDirectory);
+  btnDirRefresh.addEventListener("click", refreshMessageDirectory);
+  btnDirExit.addEventListener("click", exitMessageDirectory);
 
   /* plan */
   btnApplyRange.addEventListener("click", () => {
@@ -2150,6 +2927,17 @@ function bindEvents() {
 
   /* keyboard shortcuts */
   document.addEventListener("keydown", (event) => {
+    if ((event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey && event.key.toLowerCase() === "f") {
+      if (!canOpenEditorFindFromFocus()) return;
+      event.preventDefault();
+      openEditorFind();
+      return;
+    }
+    if (event.key === "Escape" && isEditorFindOpen()) {
+      event.preventDefault();
+      closeEditorFind({ focusEditor: true });
+      return;
+    }
     if (event.key === "Escape" && runtime.isSending && !runtime.isStopping) {
       event.preventDefault();
       stopSend();
@@ -2163,6 +2951,16 @@ function bindEvents() {
 
   /* window close best-effort save */
   window.addEventListener("beforeunload", () => {
+    if (isDirectoryMode()) {
+      clearTimeout(runtime.dirWriteTimer);
+      runtime.dirWriteTimer = null;
+      for (const file of runtime.dirDirty) {
+        const tpl = state.templates.find((t) => t.fileName === file);
+        if (tpl && analyzeTemplate(tpl.content).valid) {
+          invoke("write_message_file", { dirPath: state.directory.path, fileName: file, content: tpl.content }).catch(() => {});
+        }
+      }
+    }
     if (runtime.saveTimer && !runtime.loading) {
       clearTimeout(runtime.saveTimer);
       runtime.saveTimer = null;
@@ -2215,6 +3013,9 @@ async function init() {
   renderRun();
   renderSendControls();
   updatePlanSummary();
+  if (state.messageDirPath) {
+    await restoreMessageDirectory();
+  }
 
   if (!hadSaved || !saved) scheduleSave(80);
 
@@ -2246,6 +3047,11 @@ async function init() {
       runtime.polling = false;
     }
   }, 450);
+
+  /* directory polling: cached scan only re-reads files whose metadata changed */
+  window.setInterval(() => {
+    pollMessageDirectory().catch((error) => console.error("poll_message_directory", error));
+  }, DIR_POLL_INTERVAL_MS);
 
   /* live elapsed clock */
   window.setInterval(() => {

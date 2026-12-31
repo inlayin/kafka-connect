@@ -1,4 +1,5 @@
 pub mod kafka_service;
+pub mod message_dir;
 pub mod models;
 pub mod template;
 
@@ -9,6 +10,7 @@ use std::sync::{Arc, Mutex};
 
 use tauri::async_runtime::JoinHandle;
 use tauri::{AppHandle, Emitter, Manager, State};
+use tauri_plugin_dialog::DialogExt;
 use tokio::sync::Mutex as AsyncMutex;
 use tokio_util::sync::CancellationToken;
 
@@ -16,6 +18,7 @@ use crate::models::{
     now_ms, BrowseRequest, BrowseResult, ConnectionConfig, ConnectionInfo, SendPlan, SendSnapshot,
     StartSendAck,
 };
+use crate::message_dir::{MessageDirSnapshot, WriteMessageAck};
 
 static RUN_COUNTER: AtomicU64 = AtomicU64::new(1);
 
@@ -29,6 +32,7 @@ struct ActiveRun {
 #[derive(Default)]
 struct AppState {
     active: AsyncMutex<Option<ActiveRun>>,
+    message_cache: Arc<message_dir::MessageDirCache>,
 }
 
 #[tauri::command]
@@ -44,6 +48,52 @@ async fn browse_messages(request: BrowseRequest) -> Result<BrowseResult, String>
 #[tauri::command]
 fn sample_message() -> String {
     include_str!("../../samples/kafka-message.sample.json").to_string()
+}
+
+#[tauri::command]
+async fn pick_message_dir(app: AppHandle) -> Result<Option<String>, String> {
+    let (tx, rx) = tokio::sync::oneshot::channel::<Option<String>>();
+    app.dialog()
+        .file()
+        .set_title("选择报文目录（目录内的 .json 文件按文件名顺序组成循环报文）")
+        .pick_folder(move |folder| {
+            let path = folder
+                .and_then(|file_path| file_path.into_path().ok())
+                .map(|path| path.to_string_lossy().to_string());
+            let _ = tx.send(path);
+        });
+    rx.await
+        .map_err(|_| "选择目录对话框被关闭或未能返回结果".to_string())
+}
+
+#[tauri::command]
+async fn scan_message_dir(
+    state: State<'_, AppState>,
+    path: String,
+    force: Option<bool>,
+) -> Result<MessageDirSnapshot, String> {
+    let cache = state.message_cache.clone();
+    let force = force.unwrap_or(false);
+    tokio::task::spawn_blocking(move || {
+        message_dir::scan_message_dir(&path, &cache, force)
+    })
+    .await
+    .map_err(|error| format!("扫描报文目录任务失败：{error}"))?
+}
+
+#[tauri::command]
+async fn write_message_file(
+    state: State<'_, AppState>,
+    dir_path: String,
+    file_name: String,
+    content: String,
+) -> Result<WriteMessageAck, String> {
+    let cache = state.message_cache.clone();
+    tokio::task::spawn_blocking(move || {
+        message_dir::write_message_file(&dir_path, &file_name, &content, &cache)
+    })
+    .await
+    .map_err(|error| format!("保存报文文件任务失败：{error}"))?
 }
 
 #[tauri::command]
@@ -182,11 +232,15 @@ async fn get_active_send(state: State<'_, AppState>) -> Result<Option<SendSnapsh
 
 pub fn run() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
         .manage(AppState::default())
         .invoke_handler(tauri::generate_handler![
             check_connection,
             browse_messages,
             sample_message,
+            pick_message_dir,
+            scan_message_dir,
+            write_message_file,
             load_state,
             save_state,
             start_send,
