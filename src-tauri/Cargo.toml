@@ -1,0 +1,27 @@
+[package]
+name = "kafka-connect"
+version = "0.1.0"
+description = "Dark-themed Kafka desktop workbench for concurrent vehicle telemetry publishing"
+authors = ["ouyu"]
+edition = "2021"
+
+[lib]
+name = "kafka_connect_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2.7.4", features = [] }
+
+[dependencies]
+tauri = { version = "2.12.5", features = [] }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+rdkafka = { version = "0.40", default-features = false, features = ["cmake-build", "tokio"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"] }
+tokio-util = "0.7"
+
+[profile.release]
+strip = true
+lto = true
+codegen-units = 1
+opt-level = "s"

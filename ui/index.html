@@ -1,0 +1,461 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Kafka Forge · 车端数据发送台</title>
+  <link rel="icon" type="image/png" href="assets/favicon.png">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <!-- inline icon set -->
+  <svg xmlns="http://www.w3.org/2000/svg" style="position:absolute;width:0;height:0;overflow:hidden" aria-hidden="true">
+    <defs>
+      <symbol id="i-send" viewBox="0 0 24 24"><path d="M22 2 11 13"/><path d="m22 2-7 20-4-9-9-4Z"/></symbol>
+      <symbol id="i-browse" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h10"/></symbol>
+      <symbol id="i-settings" viewBox="0 0 24 24"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3"/><path d="M1 14h6M9 8h6M17 16h6"/></symbol>
+      <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M3 12a9 9 0 0 1 15-6.7L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-15 6.7L3 16"/><path d="M3 21v-5h5"/></symbol>
+      <symbol id="i-play" viewBox="0 0 24 24"><path d="m7 4 13 8-13 8V4Z" fill="currentColor" stroke="none"/></symbol>
+      <symbol id="i-stop" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor" stroke="none"/></symbol>
+      <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+      <symbol id="i-copy" viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></symbol>
+      <symbol id="i-trash" viewBox="0 0 24 24"><path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6M10 11v6M14 11v6"/></symbol>
+      <symbol id="i-upload" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m17 8-5-5-5 5"/><path d="M12 3v12"/></symbol>
+      <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12 5 5L20 7"/></symbol>
+      <symbol id="i-alert" viewBox="0 0 24 24"><path d="M12 9v4M12 17h.01"/><path d="M10.3 3.6 2.4 17a2 2 0 0 0 1.7 3h15.8a2 2 0 0 0 1.7-3L13.7 3.6a2 2 0 0 0-3.4 0Z"/></symbol>
+      <symbol id="i-chevron" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+      <symbol id="i-file" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"/><path d="M14 2v6h6M8 13h8M8 17h5"/></symbol>
+      <symbol id="i-sparkles" viewBox="0 0 24 24"><path d="m12 3 1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3Z"/><path d="m19 15 .9 2.1L22 18l-2.1.9L19 21l-.9-2.1L16 18l2.1-.9L19 15Z"/></symbol>
+      <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
+      <symbol id="i-layers" viewBox="0 0 24 24"><path d="m12 2 9 5-9 5-9-5 9-5Z"/><path d="m3 12 9 5 9-5"/><path d="m3 17 9 5 9-5"/></symbol>
+      <symbol id="i-hash" viewBox="0 0 24 24"><path d="M4 9h16M4 15h16M10 3 8 21M16 3l-2 18"/></symbol>
+      <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></symbol>
+      <symbol id="i-zap" viewBox="0 0 24 24"><path d="M13 2 3 14h9l-1 8 10-12h-9l1-8Z"/></symbol>
+      <symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></symbol>
+      <symbol id="i-database" viewBox="0 0 24 24"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 1.7 3.6 3 8 3s8-1.3 8-3V5"/><path d="M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/></symbol>
+      <symbol id="i-server" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="13" width="18" height="7" rx="2"/><path d="M7 7.5h.01M7 16.5h.01"/></symbol>
+      <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></symbol>
+      <symbol id="i-filter" viewBox="0 0 24 24"><path d="M3 5h18l-7 8v5l-4 2v-7L3 5Z"/></symbol>
+      <symbol id="i-edit" viewBox="0 0 24 24"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></symbol>
+      <symbol id="i-reset" viewBox="0 0 24 24"><path d="M3 7v6h6"/><path d="M3 13a9 9 0 1 0 3-7.7L3 8"/></symbol>
+      <symbol id="i-plug" viewBox="0 0 24 24"><path d="M9 2v6M15 2v6M6 8h12v3a6 6 0 0 1-12 0V8ZM12 17v5"/></symbol>
+      <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3 4 6v6c0 5 3.5 8 8 9 4.5-1 8-4 8-9V6l-8-3Z"/><path d="m9 12 2 2 4-4"/></symbol>
+    </defs>
+  </svg>
+
+  <div id="app">
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="brand-mark"><img src="assets/logo.png" alt="Kafka Forge"></div>
+        <div class="brand-text">
+          <div class="brand-name">Kafka Forge</div>
+          <div class="brand-sub">车端数据发送台</div>
+        </div>
+      </div>
+
+      <div class="nav-label">工作区</div>
+      <nav class="nav" aria-label="主导航">
+        <button class="nav-item active" data-view="send" type="button">
+          <svg class="icon"><use href="#i-send"></use></svg><span>发送中心</span><span class="nav-key">01</span>
+        </button>
+        <button class="nav-item" data-view="browse" type="button">
+          <svg class="icon"><use href="#i-browse"></use></svg><span>消息查看</span><span class="nav-key">02</span>
+        </button>
+        <button class="nav-item" data-view="settings" type="button">
+          <svg class="icon"><use href="#i-settings"></use></svg><span>连接设置</span><span class="nav-key">03</span>
+        </button>
+      </nav>
+
+      <div class="sidebar-spacer"></div>
+
+      <div class="sidebar-tip">
+        <div class="tip-title"><svg class="icon"><use href="#i-zap"></use></svg>分区映射</div>
+        <p>车辆 <b>n</b> → 分区 <b>n − 1</b></p>
+        <p>1 号车在 0 分区，42 号车在 41 分区。每车独立并发，分区内顺序发送。</p>
+      </div>
+
+      <button class="conn-card" id="sidebar-conn" data-goto="settings" type="button" title="前往连接设置">
+        <div class="conn-row">
+          <span class="status-dot" id="conn-dot"></span>
+          <span id="conn-state">未检测</span>
+          <span class="conn-arrow"><svg class="icon"><use href="#i-chevron"></use></svg></span>
+        </div>
+        <div class="conn-meta" id="conn-summary">点击配置 Kafka 连接</div>
+      </button>
+
+      <div class="save-line"><span class="save-dot" id="save-dot"></span><span id="save-text">配置已保存</span></div>
+    </aside>
+
+    <main class="main">
+      <!-- ================= SEND ================= -->
+      <section id="view-send" class="view view-scroll">
+        <header class="page-head">
+          <div>
+            <div class="eyebrow">PUBLISH WORKSPACE</div>
+            <h1>发送中心</h1>
+            <p>编辑报文、选择车辆，按分区并发推送到 Kafka。</p>
+          </div>
+          <div class="head-actions">
+            <button class="conn-pill" data-goto="settings" type="button" title="查看连接设置">
+              <span class="status-dot"></span><span class="conn-pill-text">未检测</span>
+            </button>
+            <button class="btn btn-ghost" id="btn-test-conn" type="button">
+              <svg class="icon"><use href="#i-refresh"></use></svg><span id="btn-test-conn-text">检测连接</span>
+            </button>
+          </div>
+        </header>
+
+        <div class="send-layout">
+          <section class="card editor-card">
+            <div class="card-head">
+              <div class="card-title-wrap">
+                <span class="title-icon"><svg class="icon"><use href="#i-edit"></use></svg></span>
+                <h2>报文内容</h2>
+                <span class="card-sub" id="template-count-label">1 条模板</span>
+              </div>
+              <div class="head-tools">
+                <button class="icon-btn" id="btn-dup-template" type="button" title="复制当前模板">
+                  <svg class="icon"><use href="#i-copy"></use></svg>
+                </button>
+                <button class="icon-btn icon-danger" id="btn-delete-template" type="button" title="删除当前模板">
+                  <svg class="icon"><use href="#i-trash"></use></svg>
+                </button>
+              </div>
+            </div>
+
+            <div class="template-bar">
+              <div class="template-tabs" id="template-tabs" role="tablist" aria-label="报文模板"></div>
+              <button class="tab-add" id="btn-add-template" type="button" title="新增报文模板">
+                <svg class="icon"><use href="#i-plus"></use></svg><span>新建</span>
+              </button>
+            </div>
+
+            <div class="template-name-row">
+              <label for="template-name">模板名称</label>
+              <input id="template-name" class="template-name-input" type="text" maxlength="40" spellcheck="false" autocomplete="off" placeholder="例如：正常工况报文">
+              <span class="hint-chip" id="template-size-chip">0 B</span>
+            </div>
+
+            <div class="editor-frame">
+              <div class="editor-topline">
+                <span class="lang-tag">JSON</span>
+                <span class="editor-tip">占位符：<code>{{vehicle}}</code> <code>{{vehicle5}}</code> <code>{{partition}}</code> <code>{{now_ms}}</code></span>
+              </div>
+              <textarea id="template-editor" class="code-editor" spellcheck="false" autocomplete="off" autocapitalize="off" wrap="off" placeholder="在这里编辑完整的 JSON 报文…"></textarea>
+              <div class="editor-statusbar">
+                <span class="json-state" id="json-state"><span class="mini-dot"></span><span id="json-state-text">等待加载</span></span>
+                <span class="status-spacer"></span>
+                <span id="signal-count">信号 0</span>
+                <span class="status-divider"></span>
+                <span id="placeholder-count">占位符 0</span>
+              </div>
+            </div>
+
+            <div class="editor-actions">
+              <button class="btn btn-soft" id="btn-import" type="button"><svg class="icon"><use href="#i-upload"></use></svg><span>从文件导入</span></button>
+              <button class="btn btn-soft" id="btn-sample" type="button"><svg class="icon"><use href="#i-sparkles"></use></svg><span>载入示例</span></button>
+              <span class="action-spacer"></span>
+              <button class="btn btn-soft" id="btn-minify" type="button" title="去除空白，压缩为单行">压缩</button>
+              <button class="btn btn-soft" id="btn-format" type="button" title="格式化为易读的 JSON">格式化</button>
+              <button class="btn btn-soft" id="btn-validate" type="button"><svg class="icon"><use href="#i-check"></use></svg><span>校验</span></button>
+            </div>
+          </section>
+
+          <div class="right-col">
+            <section class="card plan-card">
+              <div class="card-head">
+                <div class="card-title-wrap">
+                  <span class="title-icon"><svg class="icon"><use href="#i-layers"></use></svg></span>
+                  <h2>发送计划</h2>
+                </div>
+                <span class="pill pill-accent" id="plan-summary-pill">42 辆 · 1 条</span>
+              </div>
+
+              <div class="plan-section">
+                <div class="section-head">
+                  <div>
+                    <div class="section-title">车辆与分区</div>
+                    <div class="section-hint">车辆号 n 发送到分区 n − 1，一车一分区独立并发</div>
+                  </div>
+                  <div class="vehicle-selected" id="vehicle-selected-count">已选 42 辆</div>
+                </div>
+                <div class="range-row">
+                  <label class="range-field"><span>起始车号</span><input type="number" id="range-start" min="1" max="512" value="1"></label>
+                  <span class="range-sep">—</span>
+                  <label class="range-field"><span>结束车号</span><input type="number" id="range-end" min="1" max="512" value="42"></label>
+                  <button class="btn btn-soft btn-sm" id="btn-apply-range" type="button">应用范围</button>
+                </div>
+                <div class="quick-row">
+                  <button class="quick-chip" data-preset="42" type="button">1–42</button>
+                  <button class="quick-chip" data-preset="100" type="button">1–100</button>
+                  <button class="quick-chip" data-preset="all" type="button">全选</button>
+                  <button class="quick-chip" data-preset="none" type="button">清空</button>
+                  <span class="quick-tip">点击车号可单独切换</span>
+                </div>
+                <div class="vehicle-grid" id="vehicle-grid" role="group" aria-label="选择车辆"></div>
+                <div class="partition-warning hidden" id="partition-warning"><svg class="icon"><use href="#i-alert"></use></svg><span id="partition-warning-text"></span></div>
+              </div>
+
+              <div class="plan-section">
+                <div class="section-title">循环与节奏</div>
+                <div class="plan-grid">
+                  <label class="field">
+                    <span class="field-label">循环轮次</span>
+                    <div class="input-wrap"><input type="number" id="max-rounds" min="1" max="10000000" value="1"><span class="input-suffix">轮</span></div>
+                  </label>
+                  <label class="field">
+                    <span class="field-label">报文间隔</span>
+                    <div class="input-wrap"><input type="number" id="interval-ms" min="0" max="3600000" value="1000" step="100"><span class="input-suffix">ms</span></div>
+                  </label>
+                </div>
+                <div class="infinite-row">
+                  <label class="check-switch">
+                    <input type="checkbox" id="infinite-loop"><span class="switch"></span><span class="switch-label">无限循环发送</span>
+                  </label>
+                  <span class="plan-total" id="plan-total">预计发送 42 条</span>
+                </div>
+              </div>
+
+              <div class="plan-section">
+                <div class="section-title">字段自动处理</div>
+                <label class="check-switch option-row">
+                  <input type="checkbox" id="refresh-time" checked><span class="switch"></span>
+                  <span class="switch-text"><b>刷新时间</b><small>将顶层 packKey / time 更新为当前毫秒时间</small></span>
+                </label>
+                <label class="check-switch option-row">
+                  <input type="checkbox" id="auto-train-id" checked><span class="switch"></span>
+                  <span class="switch-text"><b>同步车辆号</b><small>将顶层 train_id 替换为 5 位车号（如 00042）</small></span>
+                </label>
+              </div>
+
+              <div class="send-bar">
+                <button class="btn btn-primary btn-send" id="btn-send" type="button">
+                  <span class="btn-icon-slot" id="send-btn-icon"><svg class="icon"><use href="#i-play"></use></svg></span>
+                  <span id="send-btn-text">开始发送</span>
+                </button>
+                <button class="btn btn-danger-ghost btn-stop" id="btn-stop" type="button" disabled>
+                  <svg class="icon"><use href="#i-stop"></use></svg><span id="stop-btn-text">停止</span>
+                </button>
+              </div>
+              <div class="send-note" id="send-note">每辆车独立发送 1 条，间隔 1000 ms</div>
+            </section>
+
+            <section class="card run-card">
+              <div class="card-head">
+                <div class="card-title-wrap">
+                  <span class="title-icon"><svg class="icon"><use href="#i-zap"></use></svg></span>
+                  <h2>实时进度</h2>
+                </div>
+                <span class="run-state-pill state-idle" id="run-state-pill">待发送</span>
+              </div>
+              <div class="stat-grid">
+                <div class="stat"><div class="stat-label">已送达</div><div class="stat-value" id="stat-delivered">0</div></div>
+                <div class="stat"><div class="stat-label">失败</div><div class="stat-value danger" id="stat-failed">0</div></div>
+                <div class="stat"><div class="stat-label">尝试</div><div class="stat-value" id="stat-attempted">0</div></div>
+                <div class="stat"><div class="stat-label">速率</div><div class="stat-value accent" id="stat-rate">0<small> /s</small></div></div>
+              </div>
+              <div class="progress-row">
+                <div class="progress-track" id="run-progress-track"><div class="progress-fill" id="run-progress-fill"></div></div>
+                <div class="progress-meta"><span id="run-progress-text">尚未开始发送</span><span id="run-elapsed">0.0 s</span></div>
+              </div>
+              <div class="run-details">
+                <div class="vehicle-table-wrap">
+                  <table class="data-table compact">
+                    <thead><tr><th>车辆</th><th>分区</th><th>成功</th><th>失败</th><th>状态</th></tr></thead>
+                    <tbody id="run-vehicle-body"></tbody>
+                  </table>
+                  <div class="table-empty" id="run-vehicle-empty">暂无进行中的任务</div>
+                </div>
+                <div class="error-log-wrap">
+                  <div class="mini-title"><svg class="icon"><use href="#i-alert"></use></svg>最近错误</div>
+                  <div class="error-log" id="error-log"><div class="log-empty">没有错误，一切顺利。</div></div>
+                </div>
+              </div>
+            </section>
+          </div>
+        </div>
+      </section>
+
+      <!-- ================= BROWSE ================= -->
+      <section id="view-browse" class="view view-fixed hidden">
+        <header class="page-head">
+          <div>
+            <div class="eyebrow">MESSAGE EXPLORER</div>
+            <h1>消息查看</h1>
+            <p>读取主题消息内容，按分区、偏移与时间追踪数据。</p>
+          </div>
+          <div class="head-actions">
+            <button class="conn-pill" data-goto="settings" type="button" title="查看连接设置">
+              <span class="status-dot"></span><span class="conn-pill-text">未检测</span>
+            </button>
+          </div>
+        </header>
+
+        <section class="card browse-query-card">
+          <div class="query-head">
+            <div class="card-title-wrap">
+              <span class="title-icon"><svg class="icon"><use href="#i-filter"></use></svg></span>
+              <h2>查询条件</h2>
+              <span class="card-sub" id="browse-partition-hint">全部分区</span>
+            </div>
+            <div class="query-controls">
+              <div class="query-control">
+                <label>读取位置</label>
+                <div class="segmented" id="browse-offset-segment">
+                  <button data-offset="latest" class="active" type="button">最新</button>
+                  <button data-offset="earliest" type="button">最早</button>
+                </div>
+              </div>
+              <div class="query-control">
+                <label for="browse-limit">读取条数</label>
+                <select id="browse-limit">
+                  <option value="20">20 条</option>
+                  <option value="50">50 条</option>
+                  <option value="100">100 条</option>
+                  <option value="200">200 条</option>
+                </select>
+              </div>
+              <div class="query-control">
+                <label for="browse-timeout">等待时间</label>
+                <select id="browse-timeout">
+                  <option value="3000">3 秒</option>
+                  <option value="5000">5 秒</option>
+                  <option value="10000">10 秒</option>
+                </select>
+              </div>
+              <button class="btn btn-primary" id="btn-browse-query" type="button">
+                <span class="btn-icon-slot" id="browse-query-icon"><svg class="icon"><use href="#i-search"></use></svg></span>
+                <span id="browse-query-text">查询消息</span>
+              </button>
+            </div>
+          </div>
+          <div class="partition-picker" id="browse-partitions"></div>
+        </section>
+
+        <section class="card browse-results-card">
+          <div class="card-head browse-results-head">
+            <div class="card-title-wrap">
+              <span class="title-icon"><svg class="icon"><use href="#i-database"></use></svg></span>
+              <h2>消息列表</h2>
+            </div>
+            <span class="card-sub" id="browse-result-meta">尚未查询</span>
+          </div>
+          <div class="browse-body">
+            <div class="browse-split hidden" id="browse-split">
+              <div class="browse-list-pane">
+                <div class="list-pane-head"><span>消息</span><span id="browse-list-count">0 条</span></div>
+                <div class="msg-list" id="browse-list"></div>
+              </div>
+              <div class="browse-detail-pane" id="browse-detail-pane"></div>
+            </div>
+            <div class="browse-state" id="browse-state">
+              <div class="state-icon"><svg class="icon"><use href="#i-database"></use></svg></div>
+              <div class="state-title">还没有查询消息</div>
+              <div class="state-desc">选择分区和读取方式后点击「查询消息」。</div>
+            </div>
+          </div>
+        </section>
+      </section>
+
+      <!-- ================= SETTINGS ================= -->
+      <section id="view-settings" class="view view-scroll hidden">
+        <header class="page-head">
+          <div>
+            <div class="eyebrow">CONNECTION</div>
+            <h1>连接设置</h1>
+            <p>配置 Kafka 集群地址、目标主题与超时参数。</p>
+          </div>
+          <div class="head-actions">
+            <button class="conn-pill" data-goto="settings" type="button" title="查看连接设置">
+              <span class="status-dot"></span><span class="conn-pill-text">未检测</span>
+            </button>
+          </div>
+        </header>
+
+        <div class="settings-layout">
+          <div class="settings-left">
+            <section class="card form-card">
+              <div class="card-head">
+                <div class="card-title-wrap">
+                  <span class="title-icon"><svg class="icon"><use href="#i-plug"></use></svg></span>
+                  <h2>Kafka 连接</h2>
+                </div>
+                <span class="pill" id="settings-conn-badge">未检测</span>
+              </div>
+              <div class="form-body">
+                <div class="form-field">
+                  <label for="set-bootstrap">Bootstrap Servers</label>
+                  <input id="set-bootstrap" type="text" spellcheck="false" autocomplete="off" placeholder="localhost:9092">
+                  <small>多个地址用英文逗号分隔，例如 cdh:9092,cdh1:9092,cdh2:9092</small>
+                </div>
+                <div class="form-field">
+                  <label for="set-topic">Topic</label>
+                  <input id="set-topic" type="text" spellcheck="false" autocomplete="off" placeholder="TrainData_PMA8S_RiomDedup">
+                  <small>要发送和查看消息的 Kafka 主题</small>
+                </div>
+                <div class="form-grid-2">
+                  <div class="form-field">
+                    <label for="set-client-id">Client ID</label>
+                    <input id="set-client-id" type="text" spellcheck="false" autocomplete="off" placeholder="kafka-forge">
+                  </div>
+                  <div class="form-field">
+                    <label for="set-timeout">超时时间（ms）</label>
+                    <input id="set-timeout" type="number" min="100" max="60000" step="500">
+                  </div>
+                </div>
+                <div class="settings-actions">
+                  <button class="btn btn-primary" id="btn-settings-test" type="button">
+                    <span class="btn-icon-slot" id="settings-test-icon"><svg class="icon"><use href="#i-refresh"></use></svg></span>
+                    <span id="settings-test-text">保存并检测连接</span>
+                  </button>
+                  <button class="btn btn-soft" id="btn-settings-reset" type="button">
+                    <svg class="icon"><use href="#i-reset"></use></svg><span>恢复默认</span>
+                  </button>
+                </div>
+                <div class="settings-result" id="settings-result"></div>
+              </div>
+            </section>
+
+            <section class="card info-card">
+              <div class="card-head">
+                <div class="card-title-wrap">
+                  <span class="title-icon"><svg class="icon"><use href="#i-shield"></use></svg></span>
+                  <h2>工作方式</h2>
+                </div>
+              </div>
+              <ul class="info-list">
+                <li><b>一车一分区</b><span>车辆 n 的消息写入分区 n − 1；1 号车 → 0 分区，42 号车 → 41 分区。每辆车一个独立发送任务，分区内按顺序发送。</span></li>
+                <li><b>模板占位符</b><span><code>{{vehicle}}</code>、<code>{{vehicle5}}</code>、<code>{{partition}}</code>、<code>{{now_ms}}</code> 会在发送前替换，可用于 JSON 字符串或数值位置。</span></li>
+                <li><b>本地配置</b><span>连接参数、车辆选择、报文模板与查询条件会自动保存在本机应用配置目录，下次启动自动恢复。</span></li>
+              </ul>
+            </section>
+          </div>
+
+          <section class="card partitions-card">
+            <div class="card-head">
+              <div class="card-title-wrap">
+                <span class="title-icon"><svg class="icon"><use href="#i-database"></use></svg></span>
+                <h2>主题分区</h2>
+              </div>
+              <span class="card-sub" id="settings-partition-summary">尚未检测</span>
+            </div>
+            <div class="broker-list" id="settings-brokers"></div>
+            <div class="table-scroll" id="partition-table-wrap">
+              <table class="data-table partition-table">
+                <thead><tr><th>分区</th><th>起始偏移</th><th>结束偏移</th><th>消息数</th></tr></thead>
+                <tbody id="partition-tbody"></tbody>
+              </table>
+            </div>
+            <div class="table-empty partition-empty" id="partition-empty">检测连接后显示分区信息</div>
+          </section>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <input type="file" id="template-file-input" accept=".json,.txt,application/json,text/plain" hidden>
+  <div id="toast-stack" class="toast-stack" aria-live="polite"></div>
+
+  <script src="app.js"></script>
+</body>
+</html>
