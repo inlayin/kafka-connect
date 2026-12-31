@@ -1,6 +1,6 @@
 [package]
 name = "kafka-connect"
-version = "0.1.0"
+version = "1.0.0"
 description = "Dark-themed Kafka desktop workbench for concurrent vehicle telemetry publishing"
 authors = ["ouyu"]
 edition = "2021"

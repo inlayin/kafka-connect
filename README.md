@@ -115,10 +115,10 @@ cargo tauri build --bundles msi    # 生成 WiX .msi 安装包
   - `build-linux`（`ubuntu-22.04`）：安装 WebKitGTK/CMake 等依赖后构建 `.deb` 与 `.AppImage`。
   - `build-windows`（`windows-latest`）：使用 MSVC 工具链构建 NSIS 安装程序 `.exe` 与 WiX `.msi`。
 - **产物下载**：每次运行结束后，在 Actions 运行详情页的 **Artifacts** 中可以下载 `kafka-forge-linux` 和 `kafka-forge-windows`（保留 14 天）。
-- **自动发布**：推送 `v*` 标签（例如 `git tag v0.1.0 && git push origin v0.1.0`）后，`release` 任务会把两类安装包上传到对应的 GitHub Release（自动生成 Release Notes）。
+- **自动发布**：推送 `v*` 标签（例如 `git tag v1.0.0 && git push origin v1.0.0`）后，`release` 任务会把两类安装包上传到对应的 GitHub Release（自动生成 Release Notes）。
 - **无需额外密钥**：使用系统自带的 `GITHUB_TOKEN`，工作流只申请 `contents: write` 用于创建 Release。安装包默认未签名；Windows 用户首次运行可能看到 SmartScreen 提示，后续如需签名可再配置证书 Secrets。
 
-说明：该工作流已通过 `actionlint` 静态校验，但当前项目目录尚未初始化为 Git 仓库，也还没有在 GitHub 上实际触发运行；首次推送后请查看 Actions 日志确认 Linux AppImage 与 Windows MSI 打包步骤。
+说明：该工作流已通过 `actionlint` 静态校验；首次通过标签触发时请在 Actions 日志中确认 Linux AppImage 与 Windows MSI 打包步骤。
 
 ## 使用说明
 
