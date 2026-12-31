@@ -9,10 +9,10 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::Serialize;
 
-use crate::models::SendTemplate;
+use crate::models::{SendTemplate, MAX_TEMPLATES};
 use crate::template::PreparedTemplate;
 
-pub const MAX_MESSAGE_FILES: usize = 64;
+pub const MAX_MESSAGE_FILES: usize = MAX_TEMPLATES;
 pub const MAX_MESSAGE_FILE_BYTES: u64 = 20 * 1024 * 1024;
 
 #[derive(Clone, Debug)]
@@ -441,6 +441,25 @@ mod tests {
         assert_eq!(forced.loaded_files, 5);
         assert_eq!(forced.cached_files, 0);
         assert_eq!(forced.revision, first.revision);
+    }
+
+    #[test]
+    fn scan_accepts_ninety_second_production_sequence_and_rejects_overflow() {
+        let dir = TestDir::new("production-sequence");
+        let cache: MessageDirCache = Mutex::new(HashMap::new());
+        for index in 0..181 {
+            dir.write(&format!("{index:03}.json"), &format!("{{\"frame\":{index}}}"));
+        }
+        let snapshot = scan_message_dir(&dir.path_str(), &cache, false).unwrap();
+        assert_eq!(snapshot.files.len(), 181);
+        assert_eq!(snapshot.files.first().unwrap().file_name, "000.json");
+        assert_eq!(snapshot.files.last().unwrap().file_name, "180.json");
+
+        for index in 181..=MAX_MESSAGE_FILES {
+            dir.write(&format!("{index:03}.json"), "{}");
+        }
+        let error = scan_message_dir(&dir.path_str(), &cache, false).unwrap_err();
+        assert!(error.contains(&format!("最多支持 {MAX_MESSAGE_FILES}")));
     }
 
     #[test]

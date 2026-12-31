@@ -8,7 +8,7 @@ pub const DEFAULT_TIMEOUT_MS: u64 = 5_000;
 /// Upper bounds keep the desktop UI usable while leaving ample headroom over
 /// the 42-vehicle / 42-partition deployment this tool was built for.
 pub const MAX_VEHICLES: u32 = 512;
-pub const MAX_TEMPLATES: usize = 64;
+pub const MAX_TEMPLATES: usize = 256;
 pub const MAX_ROUNDS: u64 = 10_000_000;
 pub const MAX_INTERVAL_MS: u64 = 3_600_000;
 pub const MAX_BROWSE_LIMIT: u32 = 500;

@@ -7,7 +7,7 @@
 const $ = (id) => document.getElementById(id);
 
 const MAX_VEHICLES = 512;
-const MAX_TEMPLATES = 64;
+const MAX_TEMPLATES = 256;
 const MAX_ROUNDS = 10000000;
 const MAX_INTERVAL_MS = 3600000;
 const MAX_BROWSE_LIMIT = 500;
